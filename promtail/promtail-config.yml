@@ -1,0 +1,99 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: devtalk_users_app
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+        filters:
+          - name: name
+            values: ["^/devtalk_users_app$"]
+
+    relabel_configs:
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/devtalk_users_(.*)"
+        target_label: "service"
+        replacement: "$1"
+
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: "container"
+
+      - source_labels: ["__meta_docker_container_image"]
+        target_label: "image"
+
+      - target_label: "job"
+        replacement: "user-service"
+
+    pipeline_stages:
+      - regex:
+          expression: '\|\s+(?P<level>INFO|WARNING|ERROR|SUCCESS)\s+\|'
+
+      - regex:
+          expression: "^(?P<level>INFO|WARNING|ERROR):"
+          source: "message"
+
+      - labels:
+          level:
+          service:
+
+      - regex:
+          expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2} at \d{2}:\d{2}:\d{2})'
+
+      - timestamp:
+          source: "timestamp"
+          format: "2006-01-02 at 15:04:05"
+          fallback_to_current_time: true
+
+  - job_name: monitoring_stack
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 15s
+        filters:
+          - name: label
+            values: ["com.docker.compose.project=devtalk-monitoring-service"]
+
+    relabel_configs:
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/devtalk_monitoring_(.*)"
+        target_label: "component"
+        replacement: "$1"
+
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: "container"
+
+      - target_label: "job"
+        replacement: "monitoring"
+
+    pipeline_stages:
+      - labels:
+          component:
+          job:
+
+  - job_name: system
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: "system"
+          __path__: /var/log/*.log
+
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})'
+
+      - labels:
+          filename:
+
+      - timestamp:
+          source: "timestamp"
+          format: "2006-01-02 15:04:05"
